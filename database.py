@@ -3,15 +3,35 @@ import os
 import sqlite3
 from pathlib import Path
 from contextlib import contextmanager
+from urllib.parse import urlparse, parse_qs
 
-# Detect environment
+# Detect environment and clean connection string
 DATABASE_URL = os.environ.get('POSTGRES_URL')
 IS_POSTGRES = DATABASE_URL is not None
 
 if IS_POSTGRES:
-    import psycopg2
-    from psycopg2.extras import RealDictCursor
-else:
+    # Clean connection string - remove unsupported parameters for psycopg2
+    parsed = urlparse(DATABASE_URL)
+    
+    # Remove query parameters that psycopg2 doesn't support
+    clean_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+    
+    # Only keep sslmode if present
+    if parsed.query:
+        query_params = parse_qs(parsed.query)
+        if 'sslmode' in query_params:
+            clean_url += f"?sslmode={query_params['sslmode'][0]}"
+    
+    DATABASE_URL = clean_url
+    
+    try:
+        import psycopg2
+        from psycopg2.extras import RealDictCursor
+    except ImportError as e:
+        print(f"⚠️ psycopg2 not available: {e}")
+        IS_POSTGRES = False
+
+if not IS_POSTGRES:
     # SQLite for localhost
     ROOT = Path(__file__).resolve().parent
     DB_PATH = ROOT / 'warehouse.db'
