@@ -1,14 +1,31 @@
+"""Check SQLite database schema and data"""
 import sqlite3
-conn = sqlite3.connect('warehouse.db')
-cur = conn.cursor()
+from pathlib import Path
 
-cur.execute("SELECT COUNT(*) FROM records WHERE kind='stock'")
-print('Stock records in DB:', cur.fetchone()[0])
+DB_PATH = Path(__file__).parent / 'warehouse.db'
 
-cur.execute("SELECT stamp, status, inserted, updated, message FROM imports ORDER BY id DESC LIMIT 5")
-rows = cur.fetchall()
-print('\nImport history (last 5):')
-for r in rows:
-    print(' ', r)
+conn = sqlite3.connect(DB_PATH)
+cursor = conn.cursor()
+
+print("=" * 60)
+print("SQLite Database Schema")
+print("=" * 60)
+cursor.execute("SELECT sql FROM sqlite_master WHERE type='table'")
+for row in cursor.fetchall():
+    print(row[0])
+    print()
+
+print("=" * 60)
+print("Data Summary")
+print("=" * 60)
+cursor.execute("SELECT kind, COUNT(*) FROM records GROUP BY kind")
+for row in cursor.fetchall():
+    print(f"{row[0]}: {row[1]:,} records")
+
+cursor.execute("SELECT COUNT(*) FROM imports")
+print(f"imports: {cursor.fetchone()[0]:,} entries")
+
+cursor.execute("SELECT COUNT(*) FROM records")
+print(f"\nTotal records: {cursor.fetchone()[0]:,}")
 
 conn.close()
