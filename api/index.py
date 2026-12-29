@@ -1,50 +1,71 @@
 """Vercel serverless handler for SAP dashboard"""
 import json
-import sys
+import os
 from pathlib import Path
 from werkzeug.wrappers import Request, Response
-
-# Add parent directory to path for imports
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
-from database import get_db_connection, init_database
 
 # Get the project root directory
 ROOT = Path(__file__).resolve().parent.parent
 
-# Initialize database on module load
-try:
-    init_database()
-    print("Database initialized successfully")
-except Exception as e:
-    print(f"Database init warning: {e}")
-
 def get_data():
     """Get all data for frontend"""
     try:
-        with get_db_connection() as conn:
+        # Check if PostgreSQL is available
+        POSTGRES_URL = os.environ.get('POSTGRES_URL')
+        
+        if POSTGRES_URL:
+            # Use PostgreSQL
+            import psycopg2
+            from psycopg2.extras import RealDictCursor
+            
+            # Clean URL - remove unsupported parameters
+            clean_url = POSTGRES_URL.split('?')[0]  # Remove all query params for now
+            
+            conn = psycopg2.connect(clean_url, cursor_factory=RealDictCursor)
             cursor = conn.cursor()
+            
             result = {}
             
             # Get records for each kind
             for kind in ('grgi', 'stock', 'po'):
-                cursor.execute('SELECT payload FROM records WHERE kind=%s' if 'psycopg2' in sys.modules else 'SELECT payload FROM records WHERE kind=?', (kind,))
-                result[kind] = [json.loads(row['payload'] if isinstance(row, dict) else row[0]) for row in cursor.fetchall()]
+                cursor.execute('SELECT payload FROM records WHERE kind=%s', (kind,))
+                result[kind] = [json.loads(row['payload']) for row in cursor.fetchall()]
             
             # Get imports
-            cursor.execute(
-                'SELECT kind,name,stamp,status,inserted,updated,skipped,message FROM imports ORDER BY id DESC LIMIT 100'
-            )
+            cursor.execute('SELECT kind,name,stamp,status,inserted,updated,skipped,message FROM imports ORDER BY id DESC LIMIT 100')
             result['imports'] = [dict(row) for row in cursor.fetchall()]
             
             # Get version
             cursor.execute('SELECT COALESCE(MAX(id),0) as max_id FROM imports')
-            version_row = cursor.fetchone()
-            result['version'] = version_row['max_id'] if isinstance(version_row, dict) else version_row[0]
+            result['version'] = cursor.fetchone()['max_id']
             
-        return result
+            conn.close()
+            return result
+        else:
+            # Use SQLite for localhost
+            import sqlite3
+            DB_PATH = ROOT / 'warehouse.db'
+            
+            conn = sqlite3.connect(str(DB_PATH))
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            
+            result = {}
+            for kind in ('grgi', 'stock', 'po'):
+                cursor.execute('SELECT payload FROM records WHERE kind=?', (kind,))
+                result[kind] = [json.loads(row[0]) for row in cursor.fetchall()]
+            
+            cursor.execute('SELECT kind,name,stamp,status,inserted,updated,skipped,message FROM imports ORDER BY id DESC LIMIT 100')
+            result['imports'] = [dict(row) for row in cursor.fetchall()]
+            
+            cursor.execute('SELECT COALESCE(MAX(id),0) FROM imports')
+            result['version'] = cursor.fetchone()[0]
+            
+            conn.close()
+            return result
+            
     except Exception as e:
-        print(f"Data retrieval error: {e}")
+        print(f"❌ Data retrieval error: {e}")
         import traceback
         traceback.print_exc()
         return {
@@ -52,7 +73,8 @@ def get_data():
             'stock': [],
             'po': [],
             'imports': [],
-            'version': 0
+            'version': 0,
+            'error': str(e)
         }
 
 @Request.application
@@ -71,16 +93,34 @@ def application(request):
             )
         
         if path == '/api/version':
-            with get_db_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute('SELECT COALESCE(MAX(id),0) as max_id FROM imports')
-                version_row = cursor.fetchone()
-                version = version_row['max_id'] if isinstance(version_row, dict) else version_row[0]
-            return Response(
-                json.dumps({'version': version}),
-                mimetype='application/json',
-                headers={'Cache-Control': 'no-cache'}
-            )
+            try:
+                POSTGRES_URL = os.environ.get('POSTGRES_URL')
+                if POSTGRES_URL:
+                    import psycopg2
+                    clean_url = POSTGRES_URL.split('?')[0]
+                    conn = psycopg2.connect(clean_url)
+                    cursor = conn.cursor()
+                    cursor.execute('SELECT COALESCE(MAX(id),0) FROM imports')
+                    version = cursor.fetchone()[0]
+                    conn.close()
+                else:
+                    import sqlite3
+                    conn = sqlite3.connect(str(ROOT / 'warehouse.db'))
+                    cursor = conn.cursor()
+                    cursor.execute('SELECT COALESCE(MAX(id),0) FROM imports')
+                    version = cursor.fetchone()[0]
+                    conn.close()
+                    
+                return Response(
+                    json.dumps({'version': version}),
+                    mimetype='application/json',
+                    headers={'Cache-Control': 'no-cache'}
+                )
+            except Exception as e:
+                return Response(
+                    json.dumps({'version': 0, 'error': str(e)}),
+                    mimetype='application/json'
+                )
         
         # Static files
         static_files = {
@@ -105,11 +145,11 @@ def application(request):
         return Response('Not Found', status=404)
         
     except Exception as e:
-        print(f"Error handling {path}: {e}")
+        print(f"❌ Error handling {path}: {e}")
         import traceback
         traceback.print_exc()
         return Response(
-            json.dumps({'error': str(e)}),
+            json.dumps({'error': str(e), 'path': path}),
             status=500,
             mimetype='application/json'
         )
