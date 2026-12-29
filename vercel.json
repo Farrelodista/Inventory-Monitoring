@@ -4,31 +4,20 @@
     {
       "src": "api/index.py",
       "use": "@vercel/python"
-    },
-    {
-      "src": "static/**",
-      "use": "@vercel/static"
     }
   ],
   "routes": [
-    {
-      "src": "/static/(.*)",
-      "dest": "/static/$1"
-    },
-    {
-      "src": "/(.*\\.(css|js|html|png|jpg|jpeg|gif|ico|svg))",
-      "dest": "/static/$1"
-    },
     {
       "src": "/api/(.*)",
       "dest": "/api/index.py"
     },
     {
+      "src": "/(.*\\.(css|js))",
+      "dest": "/static/$1"
+    },
+    {
       "src": "/(.*)",
       "dest": "/api/index.py"
     }
-  ],
-  "env": {
-    "PYTHON_VERSION": "3.9"
-  }
+  ]
 }

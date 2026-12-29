@@ -13,13 +13,17 @@ app = Flask(__name__, static_folder='../static')
 
 def connect():
     """Connect to SQLite database"""
+    # Create database if not exists
+    if not DB.exists():
+        init()
     c = sqlite3.connect(str(DB), timeout=30)
     c.row_factory = sqlite3.Row
     return c
 
 def init():
     """Initialize database tables"""
-    with connect() as c:
+    try:
+        c = sqlite3.connect(str(DB), timeout=30)
         c.executescript('''
             CREATE TABLE IF NOT EXISTS records(
                 kind TEXT, 
@@ -40,33 +44,49 @@ def init():
                 message TEXT
             );
         ''')
+        c.close()
+    except Exception as e:
+        print(f"Init error: {e}")
 
 def data():
     """Get all data for frontend"""
-    with connect() as c:
-        result = {
-            k: [json.loads(r[0]) for r in c.execute('SELECT payload FROM records WHERE kind=?', (k,))] 
-            for k in ('grgi', 'stock', 'po')
+    try:
+        with connect() as c:
+            result = {
+                k: [json.loads(r[0]) for r in c.execute('SELECT payload FROM records WHERE kind=?', (k,))] 
+                for k in ('grgi', 'stock', 'po')
+            }
+            result['imports'] = [
+                dict(r) for r in c.execute(
+                    'SELECT kind,name,stamp,status,inserted,updated,skipped,message FROM imports ORDER BY id DESC LIMIT 100'
+                )
+            ]
+            result['version'] = c.execute('SELECT COALESCE(MAX(id),0) FROM imports').fetchone()[0]
+        return result
+    except Exception as e:
+        print(f"Data error: {e}")
+        return {
+            'grgi': [],
+            'stock': [],
+            'po': [],
+            'imports': [],
+            'version': 0
         }
-        result['imports'] = [
-            dict(r) for r in c.execute(
-                'SELECT kind,name,stamp,status,inserted,updated,skipped,message FROM imports ORDER BY id DESC LIMIT 100'
-            )
-        ]
-        result['version'] = c.execute('SELECT COALESCE(MAX(id),0) FROM imports').fetchone()[0]
-    return result
 
 @app.route('/')
 def index():
     """Serve index.html"""
     return send_from_directory(app.static_folder, 'index.html')
 
-@app.route('/<path:filename>')
-def serve_static(filename):
-    """Serve static files"""
-    if filename.endswith(('.css', '.js', '.html', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.svg')):
-        return send_from_directory(app.static_folder, filename)
-    return send_from_directory(app.static_folder, 'index.html')
+@app.route('/style.css')
+def style():
+    """Serve CSS"""
+    return send_from_directory(app.static_folder, 'style.css')
+
+@app.route('/app.js')
+def appjs():
+    """Serve JS"""
+    return send_from_directory(app.static_folder, 'app.js')
 
 @app.route('/api/data')
 def api_data():
@@ -74,7 +94,7 @@ def api_data():
     try:
         return jsonify(data())
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return jsonify({'error': str(e), 'grgi': [], 'stock': [], 'po': [], 'imports': [], 'version': 0}), 200
 
 @app.route('/api/version')
 def api_version():
@@ -84,16 +104,12 @@ def api_version():
             version = c.execute('SELECT COALESCE(MAX(id),0) FROM imports').fetchone()[0]
         return jsonify({'version': version})
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return jsonify({'version': 0}), 200
 
-# Initialize database on startup
-try:
-    init()
-except Exception as e:
-    print(f"Database initialization error: {e}")
+# Initialize database on first import
+init()
 
-# Vercel serverless handler
-def handler(request):
-    """Vercel serverless handler"""
-    with app.app_context():
-        return app.full_dispatch_request()
+# For Vercel serverless
+def handler(environ, start_response):
+    """WSGI handler for Vercel"""
+    return app(environ, start_response)
