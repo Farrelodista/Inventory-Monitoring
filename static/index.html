@@ -1,0 +1,33 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inventory Control & Monitoring System</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js?v=10"></script></head><body>
+<aside>
+  <div class="brand"><span class="logo">I</span><div>INVENTORY<small>CONTROL & MONITORING</small></div></div>
+  <div class="navlabel">WORKSPACE</div>
+  <nav id="nav"></nav>
+  <div class="asidefoot"><span class="dot"></span> Local workspace<br><small>Data SAP · Internal use</small></div>
+</aside>
+<main>
+  <header>
+    <div>
+      <div class="eyebrow">INVENTORY / SAP MONITORING</div>
+      <h1 id="title">Overview</h1>
+      <p id="subtitle">Ringkasan kondisi persediaan material dan kesehatan inventory berdasarkan data SAP.</p>
+    </div>
+    <div class="header-actions">
+      <span id="syncinfo">Memuat data…</span>
+      <button id="sync" class="secondary">↻ Sinkronkan</button>
+    </div>
+  </header>
+  <div id="notice" role="status" hidden></div>
+  <section class="panel filters" id="filters">
+    <label>SLOC / Gudang<select id="f-sloc"></select></label>
+    <label>Material Type<select id="f-mtype"></select></label>
+    <label>Material Group<select id="f-mgroup"></select></label>
+    <label>MRP Controller<select id="f-mrpc"></select></label>
+    <label>Snapshot<select id="f-snapshot"></select></label>
+    <label>Cari Material<input id="search" placeholder="Kode atau deskripsi"></label>
+    <button id="reset" class="secondary">Reset</button>
+  </section>
+  <div id="content" aria-live="polite"></div>
+  <footer>Inventory Control & Monitoring System · Data berdasarkan file SAP yang diimpor, bukan koneksi SAP langsung.</footer>
+</main>
+</body></html>

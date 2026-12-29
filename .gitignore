@@ -1,0 +1,5 @@
+warehouse.db*
+__pycache__/
+.venv/
+incoming/**/*.xlsx
+incoming/**/*.csv
