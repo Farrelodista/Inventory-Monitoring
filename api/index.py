@@ -79,14 +79,18 @@ def index():
     return send_from_directory(app.static_folder, 'index.html')
 
 @app.route('/style.css')
-def style():
-    """Serve CSS"""
-    return send_from_directory(app.static_folder, 'style.css')
+def serve_css():
+    """Serve CSS file"""
+    response = send_from_directory(app.static_folder, 'style.css')
+    response.headers['Content-Type'] = 'text/css'
+    return response
 
 @app.route('/app.js')
-def appjs():
-    """Serve JS"""
-    return send_from_directory(app.static_folder, 'app.js')
+def serve_js():
+    """Serve JS file"""
+    response = send_from_directory(app.static_folder, 'app.js')
+    response.headers['Content-Type'] = 'application/javascript'
+    return response
 
 @app.route('/api/data')
 def api_data():

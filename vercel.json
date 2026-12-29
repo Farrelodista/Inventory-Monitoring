@@ -8,12 +8,16 @@
   ],
   "routes": [
     {
-      "src": "/api/(.*)",
-      "dest": "/api/index.py"
+      "src": "/style.css",
+      "dest": "/static/style.css"
     },
     {
-      "src": "/(.*\\.(css|js))",
-      "dest": "/static/$1"
+      "src": "/app.js",
+      "dest": "/static/app.js"
+    },
+    {
+      "src": "/api/(.*)",
+      "dest": "/api/index.py"
     },
     {
       "src": "/(.*)",
