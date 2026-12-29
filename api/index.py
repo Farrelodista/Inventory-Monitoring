@@ -1,59 +1,46 @@
 """Vercel serverless handler for SAP dashboard"""
 import json
-import sqlite3
-import shutil
+import sys
 from pathlib import Path
 from werkzeug.wrappers import Request, Response
 
+# Add parent directory to path for imports
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from database import get_db_connection, init_database
+
 # Get the project root directory
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE_DB = ROOT / 'warehouse.db'
 
-# Use /tmp for database on Vercel (writable ephemeral storage)
-DB_PATH = Path('/tmp/warehouse.db')
-
-# Copy database to /tmp on first access
-if not DB_PATH.exists() and SOURCE_DB.exists():
-    try:
-        shutil.copy2(SOURCE_DB, DB_PATH)
-        print(f"Database copied to {DB_PATH}")
-    except Exception as e:
-        print(f"Failed to copy database: {e}")
-        DB_PATH = SOURCE_DB  # Fallback to read-only
-
-def get_db_connection():
-    """Get database connection"""
-    try:
-        conn = sqlite3.connect(str(DB_PATH), timeout=30)
-        conn.row_factory = sqlite3.Row
-        return conn
-    except Exception as e:
-        print(f"Database connection error: {e}")
-        # Fallback to read-only mode
-        conn = sqlite3.connect(f"file:{SOURCE_DB}?mode=ro", uri=True, timeout=30)
-        conn.row_factory = sqlite3.Row
-        return conn
+# Initialize database on module load
+try:
+    init_database()
+    print("Database initialized successfully")
+except Exception as e:
+    print(f"Database init warning: {e}")
 
 def get_data():
     """Get all data for frontend"""
     try:
         with get_db_connection() as conn:
+            cursor = conn.cursor()
             result = {}
             
             # Get records for each kind
             for kind in ('grgi', 'stock', 'po'):
-                cursor = conn.execute('SELECT payload FROM records WHERE kind=?', (kind,))
-                result[kind] = [json.loads(row[0]) for row in cursor.fetchall()]
+                cursor.execute('SELECT payload FROM records WHERE kind=%s' if 'psycopg2' in sys.modules else 'SELECT payload FROM records WHERE kind=?', (kind,))
+                result[kind] = [json.loads(row['payload'] if isinstance(row, dict) else row[0]) for row in cursor.fetchall()]
             
             # Get imports
-            cursor = conn.execute(
+            cursor.execute(
                 'SELECT kind,name,stamp,status,inserted,updated,skipped,message FROM imports ORDER BY id DESC LIMIT 100'
             )
             result['imports'] = [dict(row) for row in cursor.fetchall()]
             
             # Get version
-            cursor = conn.execute('SELECT COALESCE(MAX(id),0) FROM imports')
-            result['version'] = cursor.fetchone()[0]
+            cursor.execute('SELECT COALESCE(MAX(id),0) as max_id FROM imports')
+            version_row = cursor.fetchone()
+            result['version'] = version_row['max_id'] if isinstance(version_row, dict) else version_row[0]
             
         return result
     except Exception as e:
@@ -85,8 +72,10 @@ def application(request):
         
         if path == '/api/version':
             with get_db_connection() as conn:
-                cursor = conn.execute('SELECT COALESCE(MAX(id),0) FROM imports')
-                version = cursor.fetchone()[0]
+                cursor = conn.cursor()
+                cursor.execute('SELECT COALESCE(MAX(id),0) as max_id FROM imports')
+                version_row = cursor.fetchone()
+                version = version_row['max_id'] if isinstance(version_row, dict) else version_row[0]
             return Response(
                 json.dumps({'version': version}),
                 mimetype='application/json',
