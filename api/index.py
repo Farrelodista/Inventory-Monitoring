@@ -1,10 +1,9 @@
-"""Vercel serverless function for SAP dashboard"""
+"""Vercel serverless function for SAP dashboard - Flask WSGI app"""
 import json
 import sqlite3
 import shutil
 from pathlib import Path
-from http.server import BaseHTTPRequestHandler
-from urllib.parse import urlparse
+from flask import Flask, jsonify, send_from_directory
 
 # Get the project root directory
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,73 +68,55 @@ def get_data():
             'version': 0
         }
 
-class handler(BaseHTTPRequestHandler):
-    """Vercel Python handler using BaseHTTPRequestHandler pattern"""
-    
-    def do_GET(self):
-        """Handle GET requests"""
-        path = urlparse(self.path).path
-        
-        try:
-            # API endpoints
-            if path == '/api/data':
-                data = get_data()
-                self.send_json(data)
-                return
-            
-            if path == '/api/version':
-                with get_db_connection() as conn:
-                    cursor = conn.execute('SELECT COALESCE(MAX(id),0) FROM imports')
-                    version = cursor.fetchone()[0]
-                self.send_json({'version': version})
-                return
-            
-            # Static files
-            static_files = {
-                '/': 'index.html',
-                '/style.css': 'style.css',
-                '/app.js': 'app.js'
-            }
-            
-            if path in static_files:
-                filename = static_files[path]
-                filepath = ROOT / 'static' / filename
-                
-                if filepath.exists():
-                    content = filepath.read_bytes()
-                    
-                    # Set Content-Type based on file extension
-                    content_types = {
-                        '.html': 'text/html; charset=utf-8',
-                        '.css': 'text/css; charset=utf-8',
-                        '.js': 'application/javascript; charset=utf-8'
-                    }
-                    ext = filepath.suffix
-                    content_type = content_types.get(ext, 'application/octet-stream')
-                    
-                    self.send_response(200)
-                    self.send_header('Content-Type', content_type)
-                    self.send_header('Content-Length', str(len(content)))
-                    self.send_header('Cache-Control', 'public, max-age=3600')
-                    self.end_headers()
-                    self.wfile.write(content)
-                    return
-            
-            # 404 for unknown paths
-            self.send_error(404, 'Not Found')
-            
-        except Exception as e:
-            print(f"Error handling GET {path}: {e}")
-            import traceback
-            traceback.print_exc()
-            self.send_json({'error': str(e)}, status=500)
-    
-    def send_json(self, obj, status=200):
-        """Send JSON response"""
-        body = json.dumps(obj, ensure_ascii=False).encode('utf-8')
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
-        self.end_headers()
-        self.wfile.write(body)
+# Create Flask app
+app = Flask(__name__, static_folder=str(ROOT / 'static'))
+
+@app.route('/')
+def index():
+    """Serve index.html"""
+    return send_from_directory(app.static_folder, 'index.html')
+
+@app.route('/style.css')
+def serve_css():
+    """Serve CSS file"""
+    return send_from_directory(app.static_folder, 'style.css', mimetype='text/css')
+
+@app.route('/app.js')
+def serve_js():
+    """Serve JS file"""
+    return send_from_directory(app.static_folder, 'app.js', mimetype='application/javascript')
+
+@app.route('/api/data')
+def api_data():
+    """Return all data as JSON"""
+    try:
+        data = get_data()
+        return jsonify(data)
+    except Exception as e:
+        print(f"API data error: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({
+            'error': str(e),
+            'grgi': [],
+            'stock': [],
+            'po': [],
+            'imports': [],
+            'version': 0
+        }), 200
+
+@app.route('/api/version')
+def api_version():
+    """Return version"""
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.execute('SELECT COALESCE(MAX(id),0) FROM imports')
+            version = cursor.fetchone()[0]
+        return jsonify({'version': version})
+    except Exception as e:
+        print(f"API version error: {e}")
+        return jsonify({'version': 0}), 200
+
+# Vercel expects app or handler
+# For Python runtime, Vercel looks for 'app' (WSGI) or 'handler' (ASGI)
+handler = app
