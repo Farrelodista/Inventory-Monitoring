@@ -1,52 +1,47 @@
-"""Vercel serverless handler for SAP dashboard"""
+"""Vercel serverless handler - Flask app"""
 import json
 import os
 from pathlib import Path
-from werkzeug.wrappers import Request, Response
+from flask import Flask, jsonify, send_from_directory
 
-# Get the project root directory
+# Project root
 ROOT = Path(__file__).resolve().parent.parent
 
-def get_data():
-    """Get all data for frontend"""
+# Create Flask app
+app = Flask(__name__, static_folder=str(ROOT / 'static'))
+
+def get_db_data():
+    """Get data from PostgreSQL or SQLite"""
     try:
-        # Check if PostgreSQL is available
         POSTGRES_URL = os.environ.get('POSTGRES_URL')
         
         if POSTGRES_URL:
-            # Use PostgreSQL
+            # PostgreSQL for Vercel
             import psycopg2
             from psycopg2.extras import RealDictCursor
             
-            # Clean URL - remove unsupported parameters
-            clean_url = POSTGRES_URL.split('?')[0]  # Remove all query params for now
-            
+            # Clean connection string
+            clean_url = POSTGRES_URL.split('?')[0]
             conn = psycopg2.connect(clean_url, cursor_factory=RealDictCursor)
             cursor = conn.cursor()
             
             result = {}
-            
-            # Get records for each kind
             for kind in ('grgi', 'stock', 'po'):
                 cursor.execute('SELECT payload FROM records WHERE kind=%s', (kind,))
                 result[kind] = [json.loads(row['payload']) for row in cursor.fetchall()]
             
-            # Get imports
             cursor.execute('SELECT kind,name,stamp,status,inserted,updated,skipped,message FROM imports ORDER BY id DESC LIMIT 100')
             result['imports'] = [dict(row) for row in cursor.fetchall()]
             
-            # Get version
             cursor.execute('SELECT COALESCE(MAX(id),0) as max_id FROM imports')
             result['version'] = cursor.fetchone()['max_id']
             
             conn.close()
             return result
         else:
-            # Use SQLite for localhost
+            # SQLite for localhost
             import sqlite3
-            DB_PATH = ROOT / 'warehouse.db'
-            
-            conn = sqlite3.connect(str(DB_PATH))
+            conn = sqlite3.connect(str(ROOT / 'warehouse.db'))
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             
@@ -65,7 +60,7 @@ def get_data():
             return result
             
     except Exception as e:
-        print(f"❌ Data retrieval error: {e}")
+        print(f"❌ Database error: {e}")
         import traceback
         traceback.print_exc()
         return {
@@ -77,82 +72,49 @@ def get_data():
             'error': str(e)
         }
 
-@Request.application
-def application(request):
-    """WSGI application for Vercel"""
-    path = request.path
-    
-    try:
-        # API endpoints
-        if path == '/api/data':
-            data = get_data()
-            return Response(
-                json.dumps(data, ensure_ascii=False),
-                mimetype='application/json',
-                headers={'Cache-Control': 'no-cache'}
-            )
-        
-        if path == '/api/version':
-            try:
-                POSTGRES_URL = os.environ.get('POSTGRES_URL')
-                if POSTGRES_URL:
-                    import psycopg2
-                    clean_url = POSTGRES_URL.split('?')[0]
-                    conn = psycopg2.connect(clean_url)
-                    cursor = conn.cursor()
-                    cursor.execute('SELECT COALESCE(MAX(id),0) FROM imports')
-                    version = cursor.fetchone()[0]
-                    conn.close()
-                else:
-                    import sqlite3
-                    conn = sqlite3.connect(str(ROOT / 'warehouse.db'))
-                    cursor = conn.cursor()
-                    cursor.execute('SELECT COALESCE(MAX(id),0) FROM imports')
-                    version = cursor.fetchone()[0]
-                    conn.close()
-                    
-                return Response(
-                    json.dumps({'version': version}),
-                    mimetype='application/json',
-                    headers={'Cache-Control': 'no-cache'}
-                )
-            except Exception as e:
-                return Response(
-                    json.dumps({'version': 0, 'error': str(e)}),
-                    mimetype='application/json'
-                )
-        
-        # Static files
-        static_files = {
-            '/': ('index.html', 'text/html'),
-            '/style.css': ('style.css', 'text/css'),
-            '/app.js': ('app.js', 'application/javascript')
-        }
-        
-        if path in static_files:
-            filename, mimetype = static_files[path]
-            filepath = ROOT / 'static' / filename
-            
-            if filepath.exists():
-                content = filepath.read_bytes()
-                return Response(
-                    content,
-                    mimetype=f'{mimetype}; charset=utf-8',
-                    headers={'Cache-Control': 'public, max-age=3600'}
-                )
-        
-        # 404
-        return Response('Not Found', status=404)
-        
-    except Exception as e:
-        print(f"❌ Error handling {path}: {e}")
-        import traceback
-        traceback.print_exc()
-        return Response(
-            json.dumps({'error': str(e), 'path': path}),
-            status=500,
-            mimetype='application/json'
-        )
+@app.route('/')
+def index():
+    """Serve index.html"""
+    return send_from_directory(app.static_folder, 'index.html')
 
-# Vercel handler
-handler = application
+@app.route('/style.css')
+def serve_css():
+    """Serve CSS"""
+    return send_from_directory(app.static_folder, 'style.css', mimetype='text/css')
+
+@app.route('/app.js')
+def serve_js():
+    """Serve JavaScript"""
+    return send_from_directory(app.static_folder, 'app.js', mimetype='application/javascript')
+
+@app.route('/api/data')
+def api_data():
+    """API endpoint - get all data"""
+    data = get_db_data()
+    return jsonify(data)
+
+@app.route('/api/version')
+def api_version():
+    """API endpoint - get version"""
+    try:
+        POSTGRES_URL = os.environ.get('POSTGRES_URL')
+        if POSTGRES_URL:
+            import psycopg2
+            conn = psycopg2.connect(POSTGRES_URL.split('?')[0])
+            cursor = conn.cursor()
+            cursor.execute('SELECT COALESCE(MAX(id),0) FROM imports')
+            version = cursor.fetchone()[0]
+            conn.close()
+        else:
+            import sqlite3
+            conn = sqlite3.connect(str(ROOT / 'warehouse.db'))
+            cursor = conn.cursor()
+            cursor.execute('SELECT COALESCE(MAX(id),0) FROM imports')
+            version = cursor.fetchone()[0]
+            conn.close()
+        return jsonify({'version': version})
+    except Exception as e:
+        return jsonify({'version': 0, 'error': str(e)})
+
+# Vercel expects 'app' for Flask
+# No handler wrapper needed
