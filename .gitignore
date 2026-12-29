@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 incoming/**/*.xlsx
 incoming/**/*.csv
+
+# Vercel
+.vercel
